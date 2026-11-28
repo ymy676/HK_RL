@@ -45,7 +45,7 @@ and checkpointing all run without the game.
 2. Launch one or more game processes:
 
 ```bash
-python scripts/live_launch.py --instances 2 --boss hornet_boss_1
+python scripts/live_launch.py --instances 2 --boss hornet_boss_1 --boss-scene GG_Hornet_1
 ```
 
 3. Train against the run:
