@@ -1,0 +1,120 @@
+# Absolute Radiance -- the live shape of a per-boss folder.
+#
+#   python -m training.cli describe-config --boss absolute_radiance
+#   python -m training.cli train --boss absolute_radiance
+#
+# Unlike configs/bosses/hornet_boss_1 this needs the game: the instance is ``live``, so the
+# environment reads the mod's ``rl_state.jsonl`` and sends input to the receiver over a socket.
+# It fails fast if either is missing rather than falling back to mock state or simulated
+# keystrokes.
+#
+# What has to be true before this runs:
+#   * Hollow Knight is running with HKRLReceiver installed, listening on action_endpoint below
+#     with a matching ``instance_id``;
+#   * ``reset.boss_scene`` is a scene name the receiver recognises -- GG_Radiance is the
+#     tier-0 scene of GG_Statue_Radiance in the receiver's hk_rl_statues.json catalogue
+#     (``python scripts/list_bosses.py`` reprints it);
+#   * vocabulary.yaml holds a vocabulary enumerated from a capture of THIS boss --
+#     ``python scripts/extract_vocabularies.py <capture> --boss absolute_radiance --write``.
+#
+# See docs/boss_configs.md.
+
+shared:
+  log_level: INFO
+  reader:
+    start_at_end: true          # only act on frames produced after we start
+    stale_after_s: 0.5
+    out_of_order_policy: reject
+    accept_duplicate_frames: false
+  action:
+    ack_timeout_s: 0.5
+    max_retries: 1
+  episode:
+    max_episode_steps: 2000
+    step_timeout_s: 2.0
+    on_state_timeout: truncate
+    # The producer samples at 40 Hz; the policy decides 9 times a game second.  An instance
+    # running with Time.timeScale = 3 needs episode.game_speed: 3 beside this (the live
+    # launcher writes it from --time-scale).
+    decisions_per_second: 9
+  # The reward weights live in reward.yaml beside this file, merged into this section by the
+  # loader.  Set a weight in ONE of the two files: a duplicate is a load error.
+
+  reset:
+    enabled: true
+    boss_scene: GG_Radiance   # a SCENE name, not a display name
+    level: 0                  # Hall of Gods attunement tier: 0, 1 or 2
+    first_reset: attach       # attach (first reset only releases keys) | restart
+    on_failure: raise         # raise (ResetFailed) | warn (log and continue)
+    timeout_s: 30.0
+    receiver_timeout_ms: 20000
+
+training:
+  seed: 0
+  device: cuda
+  total_rollouts: 200
+  checkpoint_dir: runs/absolute_radiance/checkpoints
+  checkpoint_interval: 10
+  keep_last_checkpoints: 5
+  log_interval: 1
+  metrics_path: runs/absolute_radiance/metrics.jsonl
+
+  # Absolute Radiance is fought in a fixed arena whose terrain is a handful of per-scene chunk
+  # colliders, so the terrain encoder is worth keeping.  Turning it off would drop the fusion
+  # input from 448 to 384 and would be a different model -- a checkpoint from one is refused
+  # by the other.
+  model:
+    use_entity_encoder: true
+    use_terrain_encoder: true
+    use_gru: true
+    gru_layers: 1
+    gru_dropout: 0.0
+    entity_pooling: attention   # attention (default) | mlp: how threats/telegraphs pool
+    attention_heads: 4          # only used by the attention pooler
+    dropout: 0.1
+
+  sampling:
+    target_transitions: 2048
+    max_workers: null           # one collector per training instance
+    batch_inference: true
+    inference_gather_ms: 2.0
+    inference_timeout_s: 10.0
+    collection_timeout_s: 300.0
+    max_steps_per_instance: 20000
+    drop_stale_transitions: true
+    drop_failed_actions: false
+
+  ppo:
+    learning_rate: 3.0e-4
+    gamma: 0.99
+    gae_lambda: 0.95
+    clip_range: 0.2
+    value_coefficient: 0.5
+    entropy_coefficient: 0.01
+    max_grad_norm: 0.5
+    n_epochs: 4
+    minibatch_size: 256
+    sequence_length: 32
+    target_kl: 0.015
+    early_stop_on_kl: true
+    normalize_advantages: true
+    bootstrap_on_truncation: true
+
+  instance_roles:
+    hollow_knight_0: train
+
+  eval:
+    enabled: false              # one live instance is one game process; add a second to evaluate
+    device: cpu                 # keep the monitoring window off the training GPU
+
+instances:
+  # One instance per game process.  Two live instances must NOT share a state file or an
+  # action endpoint -- InstanceConfig.validate() rejects both.  The id MUST equal the
+  # installed receiver's HKRLReceiver.json ``instance_id`` (currently hollow_knight_0);
+  # a foreign id is discarded by the receiver.
+  - instance_id: hollow_knight_0
+    mode: live
+    state_source_path: 'C:\Users\Matt2\AppData\LocalLow\Team Cherry\Hollow Knight\rl_state.jsonl'
+    action_transport: socket
+    action_endpoint: '127.0.0.1:8765'
+    seed: null

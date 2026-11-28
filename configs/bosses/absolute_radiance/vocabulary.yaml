@@ -1,0 +1,85 @@
+# GENERATED FILE -- the region between the markers below is written by
+#   python scripts/extract_vocabularies.py <capture> --boss <boss> --write
+# Re-run it after any new capture; nothing here is hand-maintained.
+#
+# Everything OUTSIDE the markers is yours and survives a re-run, so record judgement
+# calls there -- for example whether a token the unnamed primary `boss` block reported,
+# but this boss never did, belongs in this boss's FSM vocabulary.
+#
+# This folder is named after the PRODUCER's boss name (`bosses[].name` in a capture,
+# e.g. absolute_radiance).  The Unity scene name for reset.boss_scene (e.g.
+# GG_Radiance) is a different namespace and lives in config.yaml;
+# `python scripts/list_bosses.py` prints the valid scene names.
+#
+# SEEDED, NOT FRESH: the marked region below was transcribed by hand from the live capture
+# documented in docs/vocabulary_enumeration.md section 3, so that this folder is usable
+# before you have a capture of your own.  It is exactly what the extractor reported for that
+# capture, but it was not written by a run of it.  Re-running the extractor over your own
+# capture replaces the marked region and leaves these notes alone.
+
+observation:
+  # --- generated: scripts/extract_vocabularies.py --write ---
+  # source: C:\Users\Matt2\AppData\LocalLow\Team Cherry\Hollow Knight\rl_state.jsonl
+  # 4455 lines, 4455 parsed, 0 malformed; 3396 frames matched (boss 'absolute_radiance')
+  # hazards and terrain are scoped by frame -- the schema carries no
+  # entity-to-boss link, so nothing here is attributed to this boss.
+  boss_fsm_vocab:
+    - "Casting 2"
+    - "Ascend Cast"
+    - "Arena 2 Idle"
+    - "A1 Tele 3"
+    - "Arena 1 Idle"
+    - "A1 Tele"
+    - "Casting"
+    - "Rage Comb"
+    - "A1 Tele 4"
+    - "Final Idle"
+    - "Statue Death 2"
+    - "A2 Cast End"
+    - "A2 Cast Antic"
+    - "Statue Death 1"
+    - "Tendrils1"
+    - "Death Ready"
+    - "Final Antic"
+    - "Stun1 Start"
+    - "Abyss Antic"
+    - "Climb Plats1"
+    - "Plat Setup"
+    - "Stun1 Out"
+    - "Abyss Tween"
+    - "Stun1 Roar"
+    - "Godseeker Dialogue"
+    - "A1 Cast Antic"
+    - "A1 Cast End"
+    - "A1 Tele 2"
+    - "Arena 2 Start"
+    - "Ascend Tele"
+    - "First Tele"
+    - "Rage1 Start"
+    - "Rage1 Tele"
+    - "Init"
+    - "Ball Down"
+    - "Knight Break Antic"
+    - "Rage1 Antic"
+    - "Intro Recover"
+    - "Abyss Up"
+  threat_type_vocab: ["nail", "spike", "laser", "cloud_hazard", "hero_hurter"]
+  terrain_type_vocab: ["colliders", "bounds_cage", "chunk_0_1", "chunk_0_2"]
+  # --- end generated ---
+  #
+  # NOTES (docs/vocabulary_enumeration.md section 3):
+  #
+  #   * The tokens above are the CONTROL STATES of this boss's `bosses[]` entry -- the space
+  #     the model's fsm_vocab_onehot is enumerated over.  "none" is deliberately absent: the
+  #     singular `boss` block writes {"x":0,"y":0,"w":0,"h":0,"fsm":"none"} when no boss is
+  #     in the scene, and the environment encodes that sentinel as has_boss == 0.
+  #   * "Laser" is deliberately absent: it is a capitalized threat ACTION label that the
+  #     singular `boss` block reports while the threat system sees an attack (519 frames in
+  #     this capture, while bosses[0].fsm stays "Casting").  The model encodes bosses[0].fsm,
+  #     so action labels are never part of boss_fsm_vocab.
+  #   * terrain_type_vocab IS INCOMPLETE ON PURPOSE.  The real terrain.type has many distinct
+  #     values, mostly per-scene object names (chunk_1_0, chunk_0_6, chunk_1_4, ...), and this
+  #     lists three.  An unlisted terrain type lights no slot, which is benign rather than
+  #     fatal -- but the terrain encoder's type embedding learns nothing while it is wrong.
+  #     Whether to enumerate the chunk names or map them onto a smaller set of collision
+  #     classes is a modelling decision, not a measurement.

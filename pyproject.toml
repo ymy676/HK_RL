@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hk-rl-env"
+version = "0.1.0"
+description = "Structured-state Gymnasium environment, actor-critic model and PPO training for Hollow Knight"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.24",
+    "gymnasium>=0.29",
+]
+
+[project.optional-dependencies]
+config = ["PyYAML>=6.0"]
+# The model package (model/) is the only thing that needs PyTorch.  The environment stays
+# framework-free: nothing under hk_rl_env/ imports torch.
+model = ["torch>=2.2"]
+# The training package (training/) is the PPO algorithm; it needs the model, so PyTorch too.
+training = ["torch>=2.2"]
+# The Atari Pong benchmark (pong/) needs ALE (which bundles the ROMs), OpenCV for the
+# AtariPreprocessing wrappers, and matplotlib for the run curves.
+pong = ["torch>=2.2", "ale-py>=0.10", "opencv-python-headless>=4.8", "matplotlib>=3.7"]
+test = ["pytest>=7.4", "PyYAML>=6.0", "torch>=2.2"]
+
+[project.scripts]
+hk-rl-env = "hk_rl_env.cli:main"
+hk-rl-train = "training.cli:main"
+hk-rl-pong = "pong.train:main"
+
+[tool.setuptools.packages.find]
+include = ["hk_rl_env*", "model*", "training*", "pong*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]

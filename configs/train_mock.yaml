@@ -1,0 +1,95 @@
+# Offline PPO training over mock instances — the runnable example.
+#
+#   python -m training.cli describe-config --config configs/train_mock.yaml
+#   python -m training.cli train --config configs/train_mock.yaml --rollouts 3
+#
+# No game, no socket, no GPU: mock mode generates the frames, the model consumes them, the
+# reward manager scores them, and the rollout is 100% verified offline.
+#
+# Two things here are required for the model to be able to read a *mock* frame at all:
+#   * ``observation.boss_fsm_vocab`` must contain the token the mock emits, and
+#   * ``options.mock.fsm_cycle`` must emit a token on every step.
+# The mock's default cycle contains a ``None`` every fourth frame — a fixture for the model's
+# FSM *rejection* path — and a present boss with no FSM lights no slot, which the model
+# rightly refuses.  The shipped ``boss_fsm_vocab`` placeholder (``("none",)``) has the same
+# effect for a real boss: enumerate the real states before training live.
+
+shared:
+  log_level: WARNING
+  observation:
+    boss_fsm_vocab: [Idle]
+  episode:
+    max_episode_steps: 300
+    on_state_timeout: truncate
+
+training:
+  seed: 0
+  device: cpu
+  total_rollouts: 20
+  checkpoint_dir: runs/mock/checkpoints
+  checkpoint_interval: 10
+  keep_last_checkpoints: 5
+  log_interval: 1
+  metrics_path: runs/mock/metrics.jsonl
+
+  model:
+    use_gru: true               # shared GRU after Fusion; false = frame-local baseline
+    gru_layers: 1
+    gru_dropout: 0.0
+
+  sampling:
+    target_transitions: 512
+    max_workers: 2
+    collection_timeout_s: 120.0
+    max_steps_per_instance: 5000
+    drop_stale_transitions: true
+    drop_failed_actions: false
+
+  ppo:
+    learning_rate: 3.0e-4
+    gamma: 0.99
+    gae_lambda: 0.95
+    clip_range: 0.2
+    value_coefficient: 0.5
+    entropy_coefficient: 0.01
+    max_grad_norm: 0.5
+    n_epochs: 4
+    minibatch_size: 128
+    sequence_length: 32         # decisions per recurrent chunk
+    target_kl: 0.015
+    early_stop_on_kl: true
+    normalize_advantages: true
+    bootstrap_on_truncation: true
+
+  instance_roles:
+    hollow_knight_0: train
+    hollow_knight_1: train
+    eval_0: eval
+
+  eval:
+    enabled: true
+    interval_updates: 10
+    steps: 60
+    deterministic: true
+    best_metric: eval/boss_hp_decrease
+    save_best: true
+
+instances:
+  - instance_id: hollow_knight_0
+    mode: mock
+    seed: 11
+    options:
+      mock: {boss_count: 1, threat_count: 3, telegraph_count: 2, boss_defeat_step: 60,
+             fsm_cycle: ["Idle"]}
+  - instance_id: hollow_knight_1
+    mode: mock
+    seed: 22
+    options:
+      mock: {boss_count: 1, threat_count: 5, telegraph_count: 2, boss_defeat_step: 90,
+             fsm_cycle: ["Idle"]}
+  - instance_id: eval_0
+    mode: mock
+    seed: 99
+    options:
+      mock: {boss_count: 1, threat_count: 3, telegraph_count: 2, boss_defeat_step: 60,
+             fsm_cycle: ["Idle"]}

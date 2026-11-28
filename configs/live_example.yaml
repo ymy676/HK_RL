@@ -1,0 +1,61 @@
+# Live mode — the shape a real deployment takes.
+#
+# The game-side action receiver this needs exists and has been run live
+# (https://github.com/ymy676/HKRLReceiver): the protocol, movement, jump and attack are
+# verified against a
+# running game.  Starting this configuration still fails fast if the receiver is not
+# listening -- ``LiveIntegrationUnavailable`` / ``TransportError`` rather than a silent
+# degradation into mock state or simulated keystrokes.
+#
+# What is real in this file:
+#   * ``state_source_path`` is the mod's real output, written by HKRLEnvV2 at 40 samples
+#     per second of GAME time: a sped-up game writes proportionally more lines per second.
+#   * ``action_endpoint`` is the host:port the receiver listens on.  It must match the
+#     ``host``/``port`` in the receiver's HKRLReceiver.json, and ``instance_id`` below must
+#     match that file's ``instance_id``.
+#   * ``reset`` restarts the boss fight on every episode boundary.  See
+#     docs/action_protocol.md section 6.
+#
+# One instance per game process.  Two live instances must NOT share a state file or an
+# action endpoint; ``InstanceConfig.validate()`` rejects both.
+
+shared:
+  log_level: INFO
+  reader:
+    start_at_end: true          # only act on frames produced after we start
+    stale_after_s: 0.5
+    out_of_order_policy: reject
+    accept_duplicate_frames: false
+  action:
+    ack_timeout_s: 0.5
+    max_retries: 1
+  episode:
+    max_episode_steps: 2000
+    step_timeout_s: 2.0
+    on_state_timeout: truncate
+  reset:
+    enabled: false              # opt in per instance; mock and replay have no game
+    # boss_scene: GG_Radiance   # a scene NAME, not a display name
+    level: 0                    # Hall of Gods attunement tier: 0, 1 or 2
+    first_reset: attach         # attach (first reset only releases keys) | restart
+    on_failure: raise           # raise (ResetFailed) | warn (log and continue)
+    timeout_s: 30.0             # how long to wait for the fight to go live
+    receiver_timeout_ms: 20000  # the receiver's own budget; keep it below timeout_s
+
+instances:
+  - instance_id: hollow_knight_0
+    mode: live
+    state_source_path: 'C:\Users\Matt2\AppData\LocalLow\Team Cherry\Hollow Knight\rl_state.jsonl'
+    action_transport: socket
+    action_endpoint: '127.0.0.1:8765'
+    seed: null
+    reset:
+      # Every reset past the first starts this fight, reloading its arena in place.  A
+      # wrong scene name is safe: the knight is still returned to GG_Workshop and the
+      # receiver still writes its statue catalogue, then the reset is rejected with
+      # `unknown_boss_scene:<name>`.  So the way to find the right name is:
+      #   1. `python -m hk_rl_env.cli reset --config configs/live_example.yaml` (any name)
+      #   2. `python scripts/list_bosses.py`   -> the real scene names
+      #   3. put one here.  GG_Radiance below is a PLACEHOLDER, not a verified name.
+      enabled: true
+      boss_scene: GG_Hornet_1

@@ -1,0 +1,19 @@
+# Runtime dependencies for the Hollow Knight structured-state RL environment.
+#
+# The environment itself has no dependency on any deep-learning framework, and there is
+# none under hk_rl_env/: the environment delivers structured state, not a model.  PyTorch is
+# needed only by the separate `model/` package (the actor-critic architecture); install it
+# with `pip install -e .[model]` or `pip install torch`.  The model tests skip themselves
+# when torch is absent.
+
+numpy>=1.24
+gymnasium>=0.29
+
+# Optional: needed only to load YAML instance configurations (hk_rl_env.config.load_instances).
+PyYAML>=6.0
+
+# Optional: needed only to run the automated test suite.
+pytest>=7.4
+
+# Optional: needed only by model/ and tests/test_*.py for the model (skipped without it).
+# torch>=2.2

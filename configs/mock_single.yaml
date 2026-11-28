@@ -1,0 +1,27 @@
+# Single mock instance — the fastest way to exercise the environment offline.
+#
+#   python -c "from hk_rl_env import load_instances; from hk_rl_env.instances import MultiInstanceManager; \
+#              m = MultiInstanceManager(load_instances('configs/mock_single.yaml')); m.build(); \
+#              print(m.run(steps_per_worker=5)); m.close()"
+#
+# Mock mode never reads the game and never sends input anywhere.
+
+shared:
+  log_level: WARNING
+
+instances:
+  - instance_id: hollow_knight_0
+    mode: mock
+    action_transport: mock
+    seed: 1
+    options:
+      mock:
+        boss_count: 1
+        threat_count: 3
+        telegraph_count: 2
+        terrain_count: 4
+        boss_hp_start: 600
+        damage_per_attack: 20
+        # Emit a boss-defeated signal at this step, or null to disable the event.
+        boss_defeat_step: 40
+        player_death_step: null

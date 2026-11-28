@@ -1,0 +1,22 @@
+# Reproducible environment for the live two-instance workflow and the test suite.
+#
+#   conda env create -f environment.yml
+#   conda run -n hkrl python -m pytest tests -q
+#
+# The environment package (hk_rl_env/) needs only numpy + gymnasium.  PyTorch is used by
+# model/ and training/ only; the CPU tests skip themselves when it is absent.  This file
+# pins the CUDA 12.6 build the live runs were verified with.
+name: hkrl
+channels:
+  - defaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - --index-url https://download.pytorch.org/whl/cu126
+      - torch==2.13.0
+      - numpy==2.4.4
+      - gymnasium==1.3.0
+      - PyYAML==6.0.3
+      - pytest==9.1.1
+      - tensorboard==2.20.0

@@ -1,0 +1,48 @@
+# Sisters of Battle reward weights.  Merged into `shared.reward` by the boss-folder
+# loader; a weight belongs in this file OR in config.yaml, never both.
+#
+# The producer's HP accounting for this fight:
+#   * three sisters at 750 HP each in phase 2; a nail hit is 32, so the measurable
+#     damage per sister is 750 -> 560 (190 points);
+#   * the OLD producer's constant 560 shell pinned that reading, so each sister appeared
+#     to leave `bosses[]` at 560.  The 2026-11-27 BossStateReader fix reports the real
+#     pool's current hp, which reaches 0; the zero-HP rule then pays normally.
+#     boss_defeat_on_removal stays on as a fallback for a kill the 2 Hz rescan misses
+#     between samples (guarded: only when the array stays non-empty, so a death wipe or a
+#     scene change cannot pay it);
+#   * the explicit `boss_defeated` field pays the win at the end.
+#
+# Relative to one nail hit (32 HP): damage dealt is +0.15; a sister kill is +5 (about 33
+# hits); a hit taken costs -0.8 (2 HP at the normalizer below); idling costs 0.002/step.
+
+damage_dealt_weight: 0.15
+damage_dealt_normalizer: 32.0
+
+# A sister hit is 2 HP (same as Hornet's measured hit), so -0.8 per hit.
+damage_taken_penalty: 0.8
+damage_taken_normalizer: 2.0
+
+# One kill reward per sister.  The three sisters disappear one at a time on a win, so
+# the removal rule pays two; the final `boss_defeated` signal pays the third.
+boss_defeat_weight: 5.0
+boss_defeat_on_removal: true
+
+# Potential-based approach shaping against the nearest live sister.  A boss appearing or
+# leaving skips the frame (the nearest distance would jump without the player moving).
+distance_shaping_weight: 0.05
+distance_shaping_normalizer: 50.0
+distance_band_weight: 0.0
+preferred_distance: 8.0
+distance_band_tolerance: 4.0
+
+step_penalty: 0.002
+noop_reward_weight: 0.0
+
+# A whiff is charged only when an attack run / soul-spending spell lands no boss damage
+# within the window.  6 steps at 15 decisions/s is ~0.4 game-second.
+whiffed_attack_penalty: 0.025
+whiffed_spell_penalty: 0.05
+whiff_window_steps: 6
+
+state_timeout_penalty: 0.0
+action_failure_penalty: 0.0

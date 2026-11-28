@@ -1,0 +1,35 @@
+# Several independent mock instances — the isolation example.
+#
+# Each instance gets its own instance_id, seed, state source, action client,
+# request-id counter, episode state and diagnostics.  ``InstanceConfig.validate()``
+# rejects duplicate ids, a shared live state file, and a shared action endpoint.
+#
+#   python -m hk_rl_env.cli run-mock --config configs/mock_multi_instance.yaml --steps 10
+
+shared:
+  log_level: WARNING
+  observation:
+    max_bosses: 4
+    max_threats: 16
+    max_telegraphs: 16
+    max_terrain: 24
+  action:
+    ack_timeout_s: 0.5
+    max_retries: 1
+
+instances:
+  - instance_id: hollow_knight_0
+    mode: mock
+    seed: 11
+    options:
+      mock: {boss_count: 1, threat_count: 3, boss_defeat_step: 30}
+  - instance_id: hollow_knight_1
+    mode: mock
+    seed: 22
+    options:
+      mock: {boss_count: 2, threat_count: 6, boss_defeat_step: 50}
+  - instance_id: hollow_knight_2
+    mode: mock
+    seed: 33
+    options:
+      mock: {boss_count: 3, threat_count: 12, boss_defeat_step: 70}

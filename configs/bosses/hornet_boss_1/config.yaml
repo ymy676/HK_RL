@@ -1,0 +1,156 @@
+# One boss, one folder -- and this one runs entirely offline.
+#
+#   python -m training.cli describe-config --boss hornet_boss_1
+#   python -m training.cli train --boss hornet_boss_1 --rollouts 2
+#
+# This is the worked example of the layout: ``vocabulary.yaml`` beside this file was written
+# by the real extractor over the repo's own synthetic capture
+#
+#   python scripts/extract_vocabularies.py <capture.jsonl> --boss hornet_boss_1 --write
+#
+# and ``config.yaml`` is the hand-written half that tooling never touches.  The instances are
+# ``mock`` so the whole thing runs with no game; swap ``mode``/``state_source_path``/
+# ``action_endpoint``/``reset`` for the live shape in ``configs/bosses/absolute_radiance``.
+#
+# The folder is named after the PRODUCER's boss name (``bosses[].name`` in a capture), which is
+# also what ``scripts/extract_vocabularies.py --boss`` scopes to.  The game's Unity SCENE name
+# (``reset.boss_scene``) is a different namespace -- ``python scripts/list_bosses.py`` prints
+# those.  See docs/boss_configs.md.
+#
+# For a LIVE run from this folder, the launcher injects the fight reset this offline example
+# deliberately leaves off, and refuses to launch without a scene:
+#
+#   python scripts/live_launch.py --boss hornet_boss_1 --boss-scene GG_Hornet_1
+
+shared:
+  log_level: WARNING
+  episode:
+    max_episode_steps: 2048
+    on_state_timeout: truncate
+    # The producer samples at 40 Hz; the policy decides 15 times a *game* second.  The action
+    # is level-based, so the held buttons keep applying across the frames in between.
+    # A headless instance runs with Time.timeScale = 3 by default (scripts/live_launch.py
+    # --time-scale), and the launcher adds the matching episode.game_speed to the training
+    # config it writes; 15 decisions per game second then means 45 per second of the
+    # producer's clock.  This run uses --time-scale 1, so wall and game time coincide.
+    decisions_per_second: 15
+    # CURRICULUM STAGE C (entered 2026-11-25 from the Stage B checkpoint): hard hitless.
+    # The first hit ends the attempt, so a win now requires a no-hit fight.  Stage B ended
+    # at 75% wins with 3.1 hits and 20 hitless wins in its last 100 updates; those are the
+    # seed this stage reinforces.
+    terminate_on_player_damage: true
+    # End the episode on a kill even if the producer's explicit ``boss_defeated`` field is
+    # absent: the derived rule needs the boss's last HP to have reached zero and the bucket
+    # to then leave ``bosses[]``.  A scene change while the boss is alive cannot trigger it.
+    terminate_on_boss_defeat: true
+  # The reward weights live in reward.yaml beside this file, merged into this section by the
+  # loader.  Set a weight in ONE of the two files: a duplicate is a load error.
+
+  # No reset: mock and replay have no game to restart, and reset.enabled is opt-in per boss.
+  reset:
+    enabled: false
+
+training:
+  seed: 0
+  device: cuda
+  total_rollouts: 50
+  checkpoint_dir: runs/hornet_boss_1/checkpoints
+  checkpoint_interval: 30
+  keep_last_checkpoints: 5
+  log_interval: 1
+  metrics_path: runs/hornet_boss_1/metrics.jsonl
+
+  # The network's own knobs.  These are per boss: a boss with no meaningful terrain can turn
+  # the terrain encoder off, which shortens the fusion input from 448 to 384 and drops the
+  # submodule entirely (no placeholder, no zero vector).  Either switch changes the model's
+  # identity, so a checkpoint written under one is refused under the other.
+  #
+  # The model's observation contract is NOT set here -- it is the instances' own
+  # (shared.observation, plus the generated vocabulary.yaml), so the two cannot drift.
+  model:
+    use_entity_encoder: true
+    use_terrain_encoder: false
+    use_gru: true
+    gru_layers: 1
+    gru_dropout: 0.0
+    entity_pooling: mlp         # attention (default) | mlp: how threats/telegraphs pool
+    attention_heads: 4          # only used by the attention pooler
+    dropout: 0.1
+
+  sampling:
+    # One thread, one clock: every instance decides at the wall rate its own
+    # decisions_per_second * game_speed implies, and one forward covers all ready
+    # instances.  max_workers/batch_inference do not apply in this mode.
+    tick_mode: true
+    # Stage A fights are ~300-500 decisions long (hits are allowed), so a 2048-transition
+    # rollout across 10 instances is almost entirely truncated: one update saw 0 finished
+    # episodes, the value head fit a constant, and the policy drifted.  4096 gives each
+    # instance ~410 decisions, roughly one finished episode per rollout.
+    target_transitions: 4096
+    # ``null`` = one worker per training instance.  A fixed 8 silently queued the ninth
+    # instance of a 10-game launch and cost ~11% of the throughput in the worker path.
+    max_workers: null
+    batch_inference: true
+    inference_gather_ms: 4.0
+    inference_timeout_s: 10.0
+    collection_timeout_s: 300.0
+    max_steps_per_instance: 5000
+    drop_stale_transitions: true
+    drop_failed_actions: false
+
+  ppo:
+    learning_rate: 1.0e-4
+    # Stage C: the terminal reward is ~900 decisions away, so the discount must see it.
+    # 0.999 keeps ~41% of a reward 900 steps out (0.99 kept 0.01%).  Experiment 2026-11-25:
+    # GAE lambda 0.99 (was 0.98) widens the advantage horizon; the deaths were mostly a
+    # failure to credit dodging, and the critic EV was 0.06.  This run resumes from the
+    # 11-17 checkpoint chain, whose critic was trained at gamma 0.99, so reward.yaml scales
+    # every weight by 0.1 (same ratios) and entropy is 0.001 for the same relative pressure.
+    gamma: 0.999
+    gae_lambda: 0.99
+    clip_range: 0.2
+    clip_range_vf: 0.2       # clip the critic too: the shared GRU makes an unclipped value spike a policy risk
+    # Experiment 2026-11-25: the critic EV was 0.06, so the value of a successful dodge was
+    # not being credited.  0.2 (was 0.1) is a measured increase; clipping and the 0.1x
+    # reward scale keep the shared-trunk risk bounded.
+    value_coefficient: 0.2
+    entropy_coefficient: 0.001
+    max_grad_norm: 0.5
+    n_epochs: 5
+    minibatch_size: 256
+    sequence_length: 32
+    target_kl: 0.015
+    early_stop_on_kl: true
+    normalize_advantages: true
+    bootstrap_on_truncation: true
+
+  instance_roles:
+    hornet_boss_1_0: train
+    hornet_boss_1_eval: eval
+
+  eval:
+    enabled: true
+    device: cpu                 # keep the monitoring window off the training GPU
+    interval_updates: 10
+    steps: 60
+    deterministic: true
+    best_metric: eval/boss_hp_decrease
+    save_best: true
+
+instances:
+  # The mock emits one FSM token per step and cycles ``fsm_cycle``; a ``None`` in the cycle
+  # would light no FSM slot and the model would rightly refuse that frame.  Counts are kept
+  # to the tokens the extracted vocabulary actually lists, so a mock run reports no unknown
+  # categorical value at all.
+  - instance_id: hornet_boss_1_0
+    mode: mock
+    seed: 11
+    options:
+      mock: {boss_count: 1, threat_count: 2, telegraph_count: 2, terrain_count: 2,
+             boss_defeat_step: 60, fsm_cycle: ["Evade Antic"]}
+  - instance_id: hornet_boss_1_eval
+    mode: mock
+    seed: 99
+    options:
+      mock: {boss_count: 1, threat_count: 2, telegraph_count: 2, terrain_count: 2,
+             boss_defeat_step: 60, fsm_cycle: ["Evade Antic"]}

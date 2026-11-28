@@ -1,0 +1,142 @@
+# Sisters of Battle (the Godhome Mantis Lords variant).
+#
+#   python -m training.cli describe-config --boss battle_sisters
+#   python scripts/live_launch.py --boss battle_sisters --boss-scene GG_Mantis_Lords_V
+#
+# This folder is NOT named after one producer boss name: the producer gives the fight's
+# entities separate names (`mantis_lord` for the first phase and `mantis_lord_s1/s2/s3`
+# for the three sisters), and the model can see any of them as its primary.  The folder
+# name is therefore the fight, and `vocabulary.yaml` is the FSM union over all four names.
+# Re-generate it with:
+#
+#   python scripts/extract_vocabularies.py <capture> --boss mantis_lord \
+#       --also-boss mantis_lord_s1,mantis_lord_s2,mantis_lord_s3 \
+#       --name battle_sisters --write
+#
+# The first capture showed (40 Hz, one session):
+#   * 3 simultaneous sisters at 750 HP each in the second phase;
+#   * one `mantis_lord` (500 HP) in the first phase;
+#   * a `boss` entry with a zero box and a JSON-null FSM between phases -- a scene
+#     placeholder, now filtered by CanonicalState.live_bosses so it never becomes a boss
+#     row (and never points the observation at the world origin);
+#   * the OLD producer reported the largest current hp among an object's two
+#     HealthManagers, so the constant 560 shell pinned each sister's reading (and the
+#     500 shell pinned the phase-one lord).  The 2026-11-27 BossStateReader fix reports
+#     the real pool's current hp, which reaches 0.  boss_defeat_on_removal stays enabled
+#     only as a fallback for a kill the 2 Hz boss rescan misses between samples.
+#   * explicit `player_dead` / `boss_defeated` fields are present; termination uses them.
+
+shared:
+  log_level: INFO
+  reader:
+    start_at_end: true
+    stale_after_s: 0.5
+    out_of_order_policy: reject
+    accept_duplicate_frames: false
+  action:
+    ack_timeout_s: 0.5
+    max_retries: 1
+  episode:
+    max_episode_steps: 3000
+    step_timeout_s: 2.0
+    on_state_timeout: truncate
+    # 15 decisions per GAME second.  The action is level-based, so held buttons keep
+    # applying across the producer's 40 Hz frames.  A headless instance runs at
+    # Time.timeScale = 3 by default and the launcher writes the matching
+    # episode.game_speed; at time scale 1 this is the cadence used by the Hornet run.
+    decisions_per_second: 15
+    # The producer emits explicit terminal fields (verified in the 2026-11-26 capture),
+    # so termination does not have to infer a death or a win.  Keep the derived
+    # zero-HP rule off: these clones never report HP <= 0.
+    terminate_on_external_signal: true
+    terminate_on_boss_defeat: false
+    # Start with hits allowed.  Flip this to true for a hitless curriculum after the
+    # policy can reach the second phase reliably (the Hornet Stage C recipe).
+    terminate_on_player_damage: false
+  # Reward weights live in reward.yaml beside this file, merged into this section.
+
+  reset:
+    enabled: true
+    boss_scene: GG_Mantis_Lords_V   # the statue's dream variant = Sisters of Battle
+    # 0 = Attuned, 1 = Ascended, 2 = Radiant.  The 2026-11-26 capture showed 500 HP in
+    # phase 1 and 750 HP per sister in phase 2; if your statue's current tier reports a
+    # different HP curve, set the matching level so training and the live fight agree.
+    level: 0
+    first_reset: restart
+    on_failure: raise
+    timeout_s: 30.0
+    receiver_timeout_ms: 20000
+
+training:
+  seed: 0
+  device: cuda
+  total_rollouts: 200
+  checkpoint_dir: runs/battle_sisters/checkpoints
+  checkpoint_interval: 10
+  keep_last_checkpoints: 5
+  log_interval: 1
+  metrics_path: runs/battle_sisters/metrics.jsonl
+
+  model:
+    use_entity_encoder: true
+    # The arena is a flat cage with a handful of chunk colliders; the player's absolute
+    # position and the boss-relative rows already carry the useful geometry, and dropping
+    # terrain also stops the producer emitting it (launcher --emit-terrain auto).
+    use_terrain_encoder: false
+    use_gru: true
+    gru_layers: 1
+    gru_dropout: 0.0
+    # Read every live boss, not just the producer's HP-ordered primary.  The three
+    # sisters are simultaneously present and can be ordered differently from frame to
+    # frame; the set encoder mean-pools their per-boss embeddings into the same 128-wide
+    # boss slot, so the 448/384 Fusion width is unchanged.
+    use_boss_set_encoder: true
+    entity_pooling: attention
+    attention_heads: 4
+    dropout: 0.1
+
+  sampling:
+    tick_mode: true
+    target_transitions: 4096
+    max_workers: null
+    batch_inference: true
+    inference_gather_ms: 4.0
+    inference_timeout_s: 10.0
+    collection_timeout_s: 300.0
+    max_steps_per_instance: 5000
+    drop_stale_transitions: true
+    drop_failed_actions: false
+
+  ppo:
+    learning_rate: 1.0e-4
+    gamma: 0.999
+    gae_lambda: 0.99
+    clip_range: 0.2
+    clip_range_vf: 0.2
+    value_coefficient: 0.2
+    entropy_coefficient: 0.001
+    max_grad_norm: 0.5
+    n_epochs: 5
+    minibatch_size: 256
+    sequence_length: 32
+    target_kl: 0.015
+    early_stop_on_kl: true
+    normalize_advantages: true
+    bootstrap_on_truncation: true
+
+  instance_roles:
+    hollow_knight_0: train
+
+  eval:
+    enabled: false
+    device: cpu
+
+instances:
+  # The live launcher rewrites ids, state paths, endpoints and ports; this is the live
+  # shape so `describe-config` and `--dry-run` are meaningful before the game starts.
+  - instance_id: hollow_knight_0
+    mode: live
+    state_source_path: 'C:\Users\Matt2\AppData\LocalLow\Team Cherry\Hollow Knight\rl_state.jsonl'
+    action_transport: socket
+    action_endpoint: '127.0.0.1:8765'
+    seed: null

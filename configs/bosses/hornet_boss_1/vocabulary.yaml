@@ -1,0 +1,72 @@
+# GENERATED FILE -- the region between the markers below is written by
+#   python scripts/extract_vocabularies.py <capture> --boss <boss> --write
+# Re-run it after any new capture; nothing here is hand-maintained.
+#
+# Everything OUTSIDE the markers is yours and survives a re-run, so record judgement
+# calls there -- for example whether a token the unnamed primary `boss` block reported,
+# but this boss never did, belongs in this boss's FSM vocabulary.
+#
+# This folder is named after the PRODUCER's boss name (`bosses[].name` in a capture,
+# e.g. absolute_radiance).  The Unity scene name for reset.boss_scene (e.g.
+# GG_Radiance) is a different namespace and lives in config.yaml;
+# `python scripts/list_bosses.py` prints the valid scene names.
+
+observation:
+  # --- generated: scripts/extract_vocabularies.py --write ---
+  # source: runs\live_auto\run_20261110_155318\state\rl_state_rb56bd0_003.jsonl
+  # 42078 lines, 42078 parsed, 0 malformed; 42078 frames matched (boss 'hornet_boss_1')
+  # hazards and terrain are scoped by frame -- the schema carries no
+  # entity-to-boss link, so nothing here is attributed to this boss.
+  boss_fsm_vocab:
+    - "In Air"
+    - "Flourish"
+    - "Run"
+    - "GG Intro 1"
+    - "Run Antic"
+    - "Jump Antic"
+    - "Thrown"
+    - "GDash Antic"
+    - "GG Fall"
+    - "Throw Antic"
+    - "Stun Land"
+    - "Sphere A"
+    - "ADash Antic"
+    - "Hard Land"
+    - "G Dash"
+    - "A Dash"
+    - "Land"
+    - "Sphere Antic A"
+    - "Idle"
+    - "GG Land"
+    - "GDash Recover1"
+    - "Evade Antic"
+    - "Evade Land"
+    - "Evade"
+    - "Throw Recover"
+    - "Stun Air"
+    - "GDash Recover2"
+    - "Sphere Antic G"
+    - "Dmg Idle"
+    - "Sphere"
+    - "Sphere Recover A"
+    - "Jump"
+    - "Wall R"
+    - "Sphere Recover"
+    - "Pause"
+    - "Throw"
+    - "Stun Start"
+    # Observed live on 2026-10-21/31 (Hornet's left wall-cling); absent from the
+    # 2026-11-11 capture this block was regenerated from.  Appended so every
+    # existing index keeps its meaning.
+    - "Wall L"
+  threat_type_vocab: ["hornet_boss_1", "hit_gdash", "sphere_ball", "needle", "hit_adash"]
+  terrain_type_vocab:
+    - "colliders"
+    - "chunk_0_0"
+    - "chunk_0_1"
+    - "chunk_1_0"
+    - "chunk_1_1"
+    - "bounds_cage"
+    - "chunk_0_2"
+    - "chunk_1_2"
+  # --- end generated ---

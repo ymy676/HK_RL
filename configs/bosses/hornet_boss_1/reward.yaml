@@ -1,0 +1,79 @@
+# This boss's reward weights.  The boss-folder loader merges this file into `shared.reward`,
+# so it behaves exactly as if it were written inline in config.yaml -- and the training CLI
+# shows the resolved set:
+#
+#   python -m training.cli describe-config --boss hornet_boss_1
+#
+# CURRICULUM STAGE C (entered 2026-11-25, resumed from the Stage B checkpoint): hard
+# hitless.  The first hit ends the attempt (config.yaml), so a win now requires a no-hit
+# fight.  Stage B ended at 75% wins with 3.1 hits/fight and 20 hitless wins in its last 100
+# updates; this stage reinforces those hitless wins.
+#
+# This run resumes from the Stage B checkpoint (`ckpt_00002000`): the 2026-11-17 policy and
+# a critic originally trained at gamma 0.99 with returns around 6.  Every weight below is
+# the curriculum table scaled by 0.1, so the return magnitude stays comparable while gamma
+# 0.999 makes the terminal reward visible.  The ratios are unchanged;
+# ppo.entropy_coefficient is 0.001 for the same reason.
+#
+# Relative to one nail hit (32 HP):
+#   - damage dealt is +0.15 per hit;
+#   - a kill is worth +5 (about 33 hits), paid from the producer's explicit
+#     ``boss_defeated`` field or, failing that, from the derived HP bucket;
+#   - a hit taken costs -0.8 (5.3 hits dealt); under Stage C it also ends the attempt;
+#   - idling is not free: noop pays 0 while step_penalty is 0.002;
+#   - a whiff costs 0.025 within 6 steps, about a quarter of a hit.
+#
+# Stage D raises step_penalty to 0.004 and lowers whiffed_attack_penalty to 0.01 to push
+# damage per decision once hitless wins are common.  Only one stage is active at a time;
+# edit this file, not config.yaml's shared.reward.
+#
+# A weight lives in this file OR in config.yaml's `shared.reward`, never both: a duplicate is
+# a loud load error rather than a silent precedence rule.  Omitted keys keep the library
+# default, and every penalty defaults to 0.0.
+
+# --- damage dealt to a boss (bosses[].hp delta) -------------------------------
+damage_dealt_weight: 0.15
+damage_dealt_normalizer: 32.0        # one nail hit is 32 boss HP (measured in live captures)
+
+# --- damage taken by the player (player.hp delta) -----------------------------
+# A Hornet hit is 2 HP (measured), so -0.8 * 2 / 2.0 = -0.8 per hit, 5.3 nail hits.
+# STAGE B (entered 2026-11-24): Stage A's 0.2 was too cheap -- the resumed policy died at
+# 5 hits without dodging.  Hits stay allowed, but avoiding one is now worth 5.3 hits dealt.
+# Stage C's hard termination makes this weight irrelevant on the terminal step.
+damage_taken_penalty: 0.8
+damage_taken_normalizer: 2.0
+
+# --- boss defeat (derived: last HP <= 0 then the boss left bosses[]) ----------
+# A bucket counts only when its last reported HP reached <= 0, so a scene change while the
+# boss is alive cannot pay this.  The environment also pays it once when the producer's
+# explicit ``boss_defeated`` field fires, even if the bucket has not left yet.
+boss_defeat_weight: 5.0
+
+# --- distance shaping ---------------------------------------------------------
+# Potential-based approach shaping: rewards moving toward the boss, not being near it.
+distance_shaping_weight: 0.05
+distance_shaping_normalizer: 50.0
+
+# Band off: its inner edge charges for getting closer than preferred - tolerance, which is
+# the opposite of what this preset wants.  Re-enable it to teach a fighting spacing instead.
+distance_band_weight: 0.0
+preferred_distance: 8.0
+distance_band_tolerance: 4.0
+
+# --- per-step cost ------------------------------------------------------------
+# Charged once per step() call, independent of dt.
+step_penalty: 0.002
+
+# --- doing nothing ------------------------------------------------------------
+# No refund for an empty action any more: alongside step_penalty this makes a passive step
+# cost 0.002 (1.3% of a nail hit) instead of the previous net -0.0003.
+noop_reward_weight: 0.0
+
+# --- whiffs (an attack run or a soul-spending spell that lands no damage) ------
+whiffed_attack_penalty: 0.025
+whiffed_spell_penalty: 0.05
+whiff_window_steps: 6                 # 6 steps ~= 0.4 game-second at 15 decisions/s
+
+# --- failure charges ----------------------------------------------------------
+state_timeout_penalty: 0.0
+action_failure_penalty: 0.0

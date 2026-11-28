@@ -1,0 +1,59 @@
+# Reward weights -- the reference set, and the single file that configures a standalone
+# reward manager.
+#
+# Every numeric field of hk_rl_env.config.RewardConfig can be set here, and changing a
+# value here changes training behaviour with no code edit.  Load it with:
+#
+#     from hk_rl_env.config import load_reward_config
+#     reward = load_reward_config("configs/reward.yaml")
+#     env = HollowKnightEnv(EnvConfig(..., reward=reward))
+#
+# A run launched with `--boss` does NOT read this file: it reads the boss folder's own
+# reward.yaml (same format, merged into `shared.reward`), which may start as a copy of this
+# one.  See docs/boss_configs.md section 3b.
+#
+# Each term is computed independently and is reported both raw and weighted in
+# info["reward"], so it can be logged and tuned in isolation.  See docs/reward_and_episode.md.
+
+# --- damage dealt to a boss (bosses[].hp delta) -------------------------------
+damage_dealt_weight: 1.0
+damage_dealt_normalizer: 32.0        # one base nail hit = 32 boss HP
+
+# --- damage taken by the player (player.hp delta) -----------------------------
+damage_taken_penalty: 5.0            # applied as -abs(value) per mask lost
+damage_taken_normalizer: 2.0
+
+# --- boss defeat (derived: last HP <= 0 then the boss left bosses[]) ----------
+boss_defeat_weight: 0.0              # off by default; a scene change also drops bosses
+
+# --- distance shaping ---------------------------------------------------------
+# Potential-based approach shaping: rewards moving toward the boss, not being near it.
+distance_shaping_weight: 0.3
+distance_shaping_normalizer: 50.0
+
+# Optional potential-based "keep a sensible distance" band.  Flat inside the band, so
+# merely sitting close earns nothing; only moving toward the band is rewarded.
+distance_band_weight: 0.05
+preferred_distance: 8.0              # world units
+distance_band_tolerance: 4.0
+
+# --- per-step cost ------------------------------------------------------------
+# Charged once per step() call, independent of dt.
+step_penalty: 0.01
+
+# --- doing nothing ------------------------------------------------------------
+# Bonus per step whose action holds no button at all: the explicit `noop` action slot, or
+# an empty vector (the two are the same held state).  Set it equal to `step_penalty`
+# (0.01, above) and standing still is free instead of slightly costly; raise it to prefer
+# waiting, but remember it pays every step it is chosen, so a large value makes passivity
+# optimal, which is usually not what you want.
+noop_reward_weight: 0.01
+
+# --- whiffs (an attack run or a soul-spending spell that lands no damage) ------
+whiffed_attack_penalty: 0.05
+whiffed_spell_penalty: 0.1
+whiff_window_steps: 10                # steps after the attack/spell a hit may still land
+
+# --- failure charges ----------------------------------------------------------
+state_timeout_penalty: 0.0
+action_failure_penalty: 0.0

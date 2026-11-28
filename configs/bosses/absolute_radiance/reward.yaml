@@ -1,0 +1,15 @@
+# This boss's reward weights.  The boss-folder loader merges this file into `shared.reward`,
+# so it behaves exactly as if it were written inline in config.yaml -- and the training CLI
+# shows the resolved set:
+#
+#   python -m training.cli describe-config --boss absolute_radiance
+#
+# Flat RewardConfig field names, the same format as configs/reward.yaml.  Every weight lives
+# in this file OR in config.yaml's `shared.reward`, never both: a duplicate is a loud load
+# error rather than a silent precedence rule.  Omitted keys keep the library default, and
+# every penalty defaults to 0.0.  Only the noop bonus is on here, which is what this folder
+# trained with before; copy entries from configs/reward.yaml to activate more.
+
+# +0.01 per step whose action holds no button at all: the explicit `noop` slot, or an empty
+# vector (the two are the same held state).
+noop_reward_weight: 0.01
