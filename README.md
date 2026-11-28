@@ -7,7 +7,7 @@ The system is split across three repositories:
 
 - HK_RL (this repository): state parsing, observations, rewards, environment, model, PPO
   training, and the live launch and evaluation scripts
-- [HKRLEnvV2](https://github.com/ymy676/HKRLEnvV2): game mod that writes structured state as
+- [HKRLEnv](https://github.com/ymy676/HKRLEnv): game mod that writes structured state as
   JSON Lines
 - [HKRLReceiver](https://github.com/ymy676/HKRLReceiver): game mod that receives button states
   over TCP and applies them to the game
