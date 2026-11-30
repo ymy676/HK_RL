@@ -147,43 +147,10 @@ class EpisodeTracker:
         self.config = config or EpisodeConfig()
         self._zero_hp_seen = False
         self._player_hits = 0
-        #: The raw producer outcome flags seen on the previous update.  They are **not**
-        #: cleared by :meth:`reset`: the producer latches them, so a new fight can start
-        #: while the previous death/win flag is still true.  Only a false -> true edge is
-        #: a new terminal event.
-        self._last_player_dead = False
-        self._last_boss_defeated = False
 
     def reset(self) -> None:
         self._zero_hp_seen = False
         self._player_hits = 0
-        # Deliberately keep ``_last_player_dead`` / ``_last_boss_defeated`` across resets;
-        # they describe the producer's latched flags, not the episode counter.  A caller
-        # that has the reset frame's signals should follow this with
-        # :meth:`observe_reset`, which re-seeds them from the new fight's first frame.
-
-    def observe_reset(
-        self,
-        signals: Mapping[str, Any] | None,
-        state: CanonicalState | None = None,
-    ) -> None:
-        """Seed the latched outcome flags from the first frame of a new episode.
-
-        A true flag is treated as **stale** only when the reset frame itself contradicts
-        it: a living player is not a death, and a live boss with positive HP is not a
-        victory.  In that case the true value becomes the baseline and only a later
-        false -> true edge terminates.  When the state agrees (zero player HP, or no
-        positive-HP boss), the flag is a genuine event and the next true value is honoured.
-        A missing state or HP is not a contradiction -- the explicit flag is then the only
-        evidence.
-
-        Call after :meth:`reset`, with the reset frame's signals and canonical state.
-        """
-        signals = dict(signals or {})
-        raw_player_dead = bool(signals.get("player_dead"))
-        raw_boss_defeated = bool(signals.get("boss_defeated"))
-        self._last_player_dead = raw_player_dead and _player_clearly_alive(state)
-        self._last_boss_defeated = raw_boss_defeated and _fight_clearly_alive(state)
 
     def update(
         self,
@@ -211,17 +178,14 @@ class EpisodeTracker:
         raw_boss_defeated = bool(signals.get("boss_defeated"))
         external = bool(signals.get("external_signal")) or bool(signals.get("episode_reset"))
 
-        # The producer latches its outcome fields.  A frame from the new fight can still
-        # carry the previous death/win flag while the reset is settling, and treating that
-        # stale flag as a fresh terminal event ended every episode after ~12 decisions in
-        # the Sisters of Battle run.  Only a false -> true edge is a new terminal event;
-        # the raw value is still remembered across ``reset()`` so a latched flag stays
-        # latched until the producer clears it.  A real death or win transitions from
-        # false to true (or is the first true value a fresh tracker sees) and is honoured.
-        player_dead = raw_player_dead and not self._last_player_dead
-        boss_defeated = raw_boss_defeated and not self._last_boss_defeated
-        self._last_player_dead = raw_player_dead
-        self._last_boss_defeated = raw_boss_defeated
+        # The producer latches its outcome fields, and the flag can also flicker while a
+        # reset settles: the Sisters of Battle capture showed `player_dead: true` on frames
+        # with 9 player masks.  An edge is not enough (the field is absent on some frames,
+        # which re-arms a later true).  Trust the state instead: a living player is not a
+        # death, and a live boss with positive-or-unknown HP is not a victory.  A missing
+        # HP/state is not a contradiction -- the explicit flag is then the only evidence.
+        player_dead = raw_player_dead and not _player_clearly_alive(current)
+        boss_defeated = raw_boss_defeated and not _fight_clearly_alive(current)
 
         # Count the hit before the verdict: the step that ends an attempt on the first lost
         # mask reports ``player_hits == 1``, a hitless step never increments, and healing or

@@ -341,7 +341,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pass
         return fail(f"could not build the selected environment(s): {type(exc).__name__}: {exc}")
 
-    policy = BernoulliPolicy(model, device=device, logit_clamp=config.ppo.logit_clamp)
+    policy = BernoulliPolicy(
+        model,
+        device=device,
+        logit_clamp=config.ppo.logit_clamp,
+        mask_noop=config.ppo.mask_noop_distribution,
+    )
     runner = ContinuousEvalRunner(envs, policy, config=eval_config, device=eval_device)
 
     print(

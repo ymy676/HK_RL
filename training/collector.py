@@ -176,7 +176,7 @@ class EpisodeRecord:
 
 @dataclass
 class UnfinishedEpisode:
-    """The episode the sampling boundary cut -- reported, because it was discarded."""
+    """An episode still in progress at the sampling boundary -- cut or carried over."""
 
     instance_id: str
     episode_id: int
@@ -186,6 +186,7 @@ class UnfinishedEpisode:
     boss_defeated: bool
     player_dead: bool
     boss_hp_decrease: float = 0.0
+    forced_reset: bool = True
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -197,7 +198,7 @@ class UnfinishedEpisode:
             "boss_defeated": self.boss_defeated,
             "player_dead": self.player_dead,
             "boss_hp_decrease": self.boss_hp_decrease,
-            "forced_reset": True,
+            "forced_reset": bool(self.forced_reset),
         }
 
 
@@ -602,12 +603,27 @@ class RolloutCollector:
             )
             if not worker.enabled:
                 continue
+            if (
+                self.config.preserve_episodes_across_rollouts
+                and worker.cut_mid_episode
+                and not worker.resetting
+            ):
+                # Carry this unfinished fight into the next rollout instead of resetting:
+                # drop any unscored tick-mode action from the previous policy version and
+                # roll the recurrent state back to before that unscored step, while keeping
+                # the episode accumulators and GRU hidden state intact.
+                if worker.pending is not None:
+                    worker.hidden = getattr(worker.pending.step, "hidden_in", worker.hidden)
+                    worker.pending = None
+                worker.reset_needed = False
+                worker.pending_reset = False
+                continue
             if worker.reset_needed and not worker.resetting:
                 worker.pending_reset = True
                 worker.reset_needed = False
             worker.cut_mid_episode = False
-            # A new rollout never continues a recurrent state: every episode either ended
-            # or is cut by this boundary before the next collection begins.
+            # A new rollout never continues a recurrent state when the boundary resets:
+            # every episode either ended or is cut by this boundary before collection begins.
             worker.hidden = None
             worker.hidden_episode_id = None
             # A tick-mode action left in flight at the sampling boundary belongs to the
@@ -826,7 +842,7 @@ class RolloutCollector:
                         break
 
                 mark = clock()
-                rows = self._tick_collect_rows(workers)
+                rows = self._tick_collect_rows(workers, period=period)
                 rows_s += clock() - mark
                 if rows:
                     mark = clock()
@@ -888,7 +904,7 @@ class RolloutCollector:
         return 1.0 / max(rates)
 
     def _tick_collect_rows(
-        self, workers: Sequence[_Worker]
+        self, workers: Sequence[_Worker], *, period: float = 0.0
     ) -> list[tuple[_Worker, Any, Any]]:
         """Advance every instance by at most one decision, returning the rows to infer.
 
@@ -917,11 +933,19 @@ class RolloutCollector:
             frame = read.frame
             if frame is None or not env.is_newer(frame):
                 continue
-            # The tick *is* the decision schedule: ``_tick_period`` is already
-            # ``1 / (decisions_per_second * game_speed)``, so a fresh frame at every tick
-            # gives exactly the configured game-time cadence.  Asking the producer-clock
-            # schedule as well would only add a beat between the two 33 ms grids and drop
-            # ~10% of the decisions.
+            # When all live instances share the loop's tick rate, the tick itself is the
+            # schedule (avoiding beat drops between two 33 ms grids).  When instances run at
+            # mixed game speeds (e.g. a 1x window alongside 3x headless games) or ``tick_hz``
+            # runs faster than an instance's own decision interval, gate that slower instance
+            # with ``decision_due`` so its game-time cadence stays matched to the others.
+            instance_interval = float(getattr(env, "_decision_interval_s", 0.0))
+            if (
+                period > 0.0
+                and env.mode is Mode.LIVE
+                and instance_interval > period * 1.05
+                and not env.decision_due(frame)
+            ):
+                continue
             env.note_decision(frame)
             if worker.pending is not None:
                 observation = self._tick_finish(worker, frame, generation, fresh=True)
@@ -1268,6 +1292,14 @@ class RolloutCollector:
                 self._accumulate_reward(info.get("reward"))
             else:
                 measures.discarded += 1
+                if transition.done:
+                    # The environment ended this episode on a step we chose to drop (e.g. a
+                    # stale timeout truncation).  Mark the preceding accepted row of the
+                    # same episode as a boundary so GAE never raises or chains advantages
+                    # across into the next episode.
+                    self.buffer.mark_episode_boundary(
+                        transition.env_id, int(transition.episode_id)
+                    )
 
             self._track_episode(worker, transition, info, episode, count_damage=not is_duplicate)
 
@@ -1344,13 +1376,15 @@ class RolloutCollector:
     def _finalise(self, duration: float) -> RolloutMeasures:
         unfinished: list[UnfinishedEpisode] = []
         forced_resets = 0
+        preserve = bool(self.config.preserve_episodes_across_rollouts)
         for worker in self._workers:
-            # Only an *enabled* instance is actually reset before the next rollout; a
-            # disabled one is left alone, so it is not counted and not reported here.
+            # Only an *enabled* instance is actually reset (or carried over) at the boundary;
+            # a disabled one is left alone, so it is not counted and not reported here.
             if not worker.enabled or not worker.cut_mid_episode or worker.episode_decisions == 0:
                 continue
-            worker.measures.forced_resets = 1
-            forced_resets += 1
+            if not preserve:
+                worker.measures.forced_resets = 1
+                forced_resets += 1
             unfinished.append(
                 UnfinishedEpisode(
                     instance_id=worker.instance_id,
@@ -1361,6 +1395,7 @@ class RolloutCollector:
                     boss_defeated=worker.episode_boss_defeated,
                     player_dead=worker.episode_player_dead,
                     boss_hp_decrease=worker.episode_boss_hp_decrease,
+                    forced_reset=not preserve,
                 )
             )
         return RolloutMeasures(

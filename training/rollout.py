@@ -49,7 +49,7 @@ precisely a row with ``continuation == 0``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Iterator, Mapping, Sequence
+from typing import Collection, Iterator, Mapping, Sequence
 
 import numpy as np
 import torch
@@ -147,6 +147,8 @@ def compute_gae(
     gamma: float,
     gae_lambda: float,
     bootstrap_on_truncation: bool = True,
+    bootstrap_on_boundary: bool = False,
+    boundary_indices: Collection[int] | None = None,
     next_values: Mapping[int, float] | None = None,
     normalize_advantages: bool = True,
     advantage_epsilon: float = 1.0e-8,
@@ -185,6 +187,7 @@ def compute_gae(
     bootstrap_rows = 0
     boundary_rows = 0
     continued = 0
+    explicit_boundaries = frozenset(int(i) for i in boundary_indices) if boundary_indices else frozenset()
 
     for group in episode_groups([str(x) for x in env_ids]):
         running = 0.0
@@ -201,15 +204,28 @@ def compute_gae(
                             "but no bootstrap value for its next observation was supplied; a "
                             "zero bootstrap would silently invent a return"
                         )
-                    continuation = 1.0
+                    # Bootstrap V(next_obs) into delta, but never chain the next episode's
+                    # running advantage trace across the truncation boundary.
+                    continuation = 0.0
                     next_value = float(next_values[index])
                     bootstrap_rows += 1
                 else:
                     continuation, next_value = 0.0, 0.0
-            elif is_last:
-                # Forced sampling boundary: the episode was cut mid-flight and its final
-                # observation discarded.  No bootstrap, and the GAE chain must not run on.
-                continuation, next_value = 0.0, 0.0
+            elif is_last or index in explicit_boundaries:
+                # Sampling boundary (or an episode cut whose terminal/truncated step was
+                # discarded as stale).  Never chain advantage into a later episode; when
+                # ``bootstrap_on_boundary`` is enabled and V(next_obs) was supplied, use it
+                # for this row's TD target so unfinished fights are not scored as deaths.
+                continuation = 0.0
+                if (
+                    bootstrap_on_boundary
+                    and next_values is not None
+                    and index in next_values
+                ):
+                    next_value = float(next_values[index])
+                    bootstrap_rows += 1
+                else:
+                    next_value = 0.0
                 boundary_rows += 1
             else:
                 following = group[position + 1]
@@ -347,6 +363,9 @@ class RolloutBuffer:
     _returns: np.ndarray | None = field(default=None, repr=False)
     _gae_stats: GAEStats | None = field(default=None, repr=False)
     _next_values: dict[int, float] = field(default_factory=dict, repr=False)
+    #: Rows whose following terminal/truncated transition was discarded (e.g. a stale timeout
+    #: step dropped by ``drop_stale_transitions``), so GAE treats them as episode boundaries.
+    _boundary_rows: set[int] = field(default_factory=set, repr=False)
 
     # ------------------------------------------------------------------ contents
     def __len__(self) -> int:
@@ -426,8 +445,26 @@ class RolloutBuffer:
         self._samples += 1
 
     def set_bootstrap_values(self, values: Mapping[int, float]) -> None:
-        """Supply ``V(next_obs_t)`` for the truncated rows that will be bootstrapped."""
+        """Supply ``V(next_obs_t)`` for the truncated/boundary rows that will be bootstrapped."""
         self._next_values = {int(k): float(v) for k, v in values.items()}
+
+    def mark_episode_boundary(self, env_id: str, episode_id: int) -> int | None:
+        """Mark the last accepted row of ``(env_id, episode_id)`` as an episode boundary.
+
+        Called when a step that ended an episode (``terminated`` or ``truncated``) was
+        discarded before entering the buffer (for example, a stale timeout step dropped by
+        ``drop_stale_transitions``).  Marking the preceding accepted row keeps GAE from
+        raising or leaking advantages into the subsequent episode.
+        """
+        target_env = str(env_id)
+        target_ep = int(episode_id)
+        for index in range(len(self._transitions) - 1, -1, -1):
+            transition = self._transitions[index]
+            if str(transition.env_id) == target_env and int(transition.episode_id) == target_ep:
+                if not transition.terminated and not transition.truncated:
+                    self._boundary_rows.add(index)
+                return index
+        return None
 
     def clear(self) -> None:
         """Reset to an empty rollout, keeping the target and bumping nothing."""
@@ -442,6 +479,7 @@ class RolloutBuffer:
         self._returns = None
         self._gae_stats = None
         self._next_values = {}
+        self._boundary_rows.clear()
 
     # ------------------------------------------------------------------ GAE
     def compute_gae(
@@ -450,6 +488,7 @@ class RolloutBuffer:
         gamma: float,
         gae_lambda: float,
         bootstrap_on_truncation: bool = True,
+        bootstrap_on_boundary: bool = False,
         normalize_advantages: bool = True,
         advantage_epsilon: float = 1.0e-8,
     ) -> GAEStats:
@@ -466,6 +505,8 @@ class RolloutBuffer:
             gamma=gamma,
             gae_lambda=gae_lambda,
             bootstrap_on_truncation=bootstrap_on_truncation,
+            bootstrap_on_boundary=bootstrap_on_boundary,
+            boundary_indices=self._boundary_rows,
             next_values=self._next_values,
             normalize_advantages=normalize_advantages,
             advantage_epsilon=advantage_epsilon,
@@ -495,20 +536,35 @@ class RolloutBuffer:
     def log_probs(self) -> np.ndarray:
         return np.asarray(self._log_probs, dtype=np.float64)
 
-    def rows_needing_bootstrap(self, *, enabled: bool = True) -> list[int]:
-        """Row indices that need ``V(next_obs)``: truncated rows that will be bootstrapped.
+    def rows_needing_bootstrap(
+        self, *, enabled: bool = True, include_boundary: bool = False
+    ) -> list[int]:
+        """Row indices that need ``V(next_obs)``.
 
-        The trainer calls this before :meth:`compute_gae` to know exactly which next
-        observations to run the critic over -- and, by its complement, that the discarded
-        final observation of a forced reset is never among them.
+        When ``enabled`` is True, genuinely truncated rows are included.  When
+        ``include_boundary`` is True, each environment's last unfinished row (and any
+        explicitly marked boundary row whose ``next_obs`` is present) is also included so
+        rollout cuts can bootstrap from ``V(next_obs)`` instead of scoring as zero.
         """
-        if not enabled:
-            return []
-        return [
-            index
-            for index, transition in enumerate(self._transitions)
-            if transition.truncated and not transition.terminated
-        ]
+        rows: set[int] = set()
+        if enabled:
+            for index, transition in enumerate(self._transitions):
+                if transition.truncated and not transition.terminated:
+                    rows.add(index)
+        if include_boundary and self._transitions:
+            candidate_boundaries = set(self._boundary_rows)
+            for group in episode_groups(self.env_ids()):
+                if group:
+                    candidate_boundaries.add(group[-1])
+            for index in candidate_boundaries:
+                transition = self._transitions[index]
+                if (
+                    not transition.terminated
+                    and not transition.truncated
+                    and bool(transition.next_obs)
+                ):
+                    rows.add(index)
+        return sorted(rows)
 
     # ------------------------------------------------------------------ batching
     def tensor_batch(

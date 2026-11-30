@@ -249,6 +249,11 @@ class RewardCalculator:
         #: Pending attack/spell events awaiting a hit; each is ``(kind, deadline_step)``.
         self._pending_whiffs: list[tuple[str, int]] = []
         self._step_index = 0
+        #: Per-episode tracking for multi-phase boss defeats (e.g. phase-1 mantis_lord
+        #: disappearing through a blank cutscene before phase-2 sisters appear).
+        self._damaged_bosses: set[str] = set()
+        self._paid_defeats: set[str] = set()
+        self._active_phase_bosses: set[str] = set()
 
     def reset(self) -> None:
         self._prev_hp = {}
@@ -259,6 +264,9 @@ class RewardCalculator:
         self._prev_action_buttons = None
         self._pending_whiffs = []
         self._step_index = 0
+        self._damaged_bosses = set()
+        self._paid_defeats = set()
+        self._active_phase_bosses = set()
 
     def prime(self, state: CanonicalState | None) -> None:
         """Seed the baselines from an observation without emitting reward.
@@ -271,6 +279,7 @@ class RewardCalculator:
         self._prev_live_names = live_boss_names(state)
         self._prev_distance = closest_boss_distance(state)
         self._prev_player = state.player if state is not None else None
+        self._active_phase_bosses = set(self._prev_hp)
 
     def compute(
         self,
@@ -329,6 +338,7 @@ class RewardCalculator:
             if delta > 0:
                 breakdown.hp_deltas[key] = delta
                 damage += delta
+                self._damaged_bosses.add(key)
         raw["damage_dealt"] = damage
         if damage and cfg.damage_dealt_normalizer:
             breakdown.damage_dealt = cfg.damage_dealt_weight * damage / cfg.damage_dealt_normalizer
@@ -374,6 +384,32 @@ class RewardCalculator:
                 if removed > 0 and key not in defeated_names:
                     defeated_names.add(key)
                     defeated_count += removed
+
+        # Multi-phase transition fallback: a single-boss phase (such as phase 1 of Sisters
+        # of Battle, ``mantis_lord``) leaves ``bosses[]`` empty during the inter-phase
+        # cutscene before the next phase spawns new boss names (``mantis_lord_s1/s2/s3``).
+        # The non-empty guard above cannot fire across that empty gap, and a coarse decision
+        # rate can skip the ``hp <= 0`` frame.  Once genuinely new boss names appear, any
+        # vanished, previously-damaged boss from the prior phase that has not already been
+        # paid is credited once.  Deaths and scene resets clear the tracker without spawning
+        # a new phase, so a total wipe can never misfire.
+        if cfg.boss_defeat_on_removal and cur_hp:
+            cur_names = set(cur_hp)
+            if self._active_phase_bosses and (cur_names - self._active_phase_bosses):
+                for prev_name in sorted(self._active_phase_bosses - cur_names):
+                    if (
+                        prev_name in self._damaged_bosses
+                        and prev_name not in defeated_names
+                        and prev_name not in self._paid_defeats
+                    ):
+                        defeated_names.add(prev_name)
+                        defeated_count += 1
+            self._active_phase_bosses = cur_names
+        elif cur_hp:
+            self._active_phase_bosses = set(cur_hp)
+
+        if defeated_names:
+            self._paid_defeats.update(defeated_names)
         defeated = tuple(sorted(defeated_names))
         breakdown.defeated_bosses = defeated
         raw["boss_defeat"] = float(defeated_count)

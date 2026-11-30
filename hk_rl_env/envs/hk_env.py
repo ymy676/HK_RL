@@ -292,10 +292,6 @@ class HollowKnightEnv(Env):
 
         self._last_envelope = envelope
         self._next_decision_ts = None
-        self.episode_tracker.observe_reset(
-            envelope.signals if envelope is not None else {},
-            envelope.canonical if envelope is not None else None,
-        )
         self.reward_calculator.prime(envelope.canonical if envelope else None)
 
         observation = self._build_observation(envelope)

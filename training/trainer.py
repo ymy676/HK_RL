@@ -234,7 +234,12 @@ class PPOTrainer:
         configure_torch_threads(config.torch_threads)
         if config.seed is not None:
             torch.manual_seed(config.seed)
-        policy = BernoulliPolicy(model, device=device, logit_clamp=config.ppo.logit_clamp)
+        policy = BernoulliPolicy(
+            model,
+            device=device,
+            logit_clamp=config.ppo.logit_clamp,
+            mask_noop=config.ppo.mask_noop_distribution,
+        )
 
         envs = [env_factory(c) for c in train_configs]
         collector = RolloutCollector(envs, policy, config=config.sampling)
@@ -331,6 +336,7 @@ class PPOTrainer:
                 gamma=self.config.ppo.gamma,
                 gae_lambda=self.config.ppo.gae_lambda,
                 bootstrap_on_truncation=self.config.ppo.bootstrap_on_truncation,
+                bootstrap_on_boundary=self.config.ppo.bootstrap_on_boundary,
                 normalize_advantages=self.config.ppo.normalize_advantages,
                 advantage_epsilon=self.config.ppo.advantage_epsilon,
             )
@@ -370,16 +376,20 @@ class PPOTrainer:
 
     # ------------------------------------------------------------------ pieces
     def _set_bootstrap_values(self) -> None:
-        """``V(next_obs)`` for the genuinely truncated rows that will be bootstrapped.
+        """``V(next_obs)`` for truncated (and, when enabled, rollout-boundary) rows.
 
-        Nothing else reads a next observation.  The discarded final observation of a forced
-        reset is not in this set by construction (it is not truncated, it is the last row of
-        its group), so this pass cannot resurrect it.
+        When ``bootstrap_on_boundary`` is off, the discarded final observation of a forced
+        reset is not in this set by construction, so this pass never reads it.  When on,
+        unfinished rollout boundaries bootstrap from their real ``next_obs`` so long fights
+        that continue across rollouts are not scored as zero-value deaths.
         """
-        if not self.config.ppo.bootstrap_on_truncation:
+        if not self.config.ppo.bootstrap_on_truncation and not self.config.ppo.bootstrap_on_boundary:
             self.rollout.set_bootstrap_values({})
             return
-        rows = self.rollout.rows_needing_bootstrap(enabled=True)
+        rows = self.rollout.rows_needing_bootstrap(
+            enabled=self.config.ppo.bootstrap_on_truncation,
+            include_boundary=self.config.ppo.bootstrap_on_boundary,
+        )
         if not rows:
             self.rollout.set_bootstrap_values({})
             return

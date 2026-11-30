@@ -540,6 +540,11 @@ class MockStateSource(StateSource):
         # exercised deterministically (the real producer reports ``player.hp`` directly).
         if o.player_damage_step is not None and self._step == o.player_damage_step:
             self._player_hp = max(0, self._player_hp - o.player_damage_amount)
+        if o.player_death_step is not None and self._step >= o.player_death_step:
+            # The explicit death signal and the state must agree: the mock used to emit
+            # player_dead while leaving nine masks on the player, which a producer-latch
+            # guard now (correctly) treats as stale.
+            self._player_hp = 0
 
         defeated = o.boss_defeat_step is not None and self._step >= o.boss_defeat_step
         if defeated:

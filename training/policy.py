@@ -37,11 +37,84 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import torch
 
+from hk_rl_env.action.spec import NOOP_INDEX
 from model import HollowKnightActorCritic
 
 from .tensors import single_observation_tensors, stacked_observation_tensors, to_device
 
-__all__ = ["PolicyStep", "ActorCriticOutput", "BernoulliPolicy"]
+__all__ = ["PolicyStep", "ActorCriticOutput", "NoopMaskedBernoulli", "BernoulliPolicy"]
+
+
+class NoopMaskedBernoulli(torch.distributions.Distribution):
+    """Conditional Bernoulli distribution where the ``noop`` bit gates the other buttons.
+
+    In Hollow Knight's action space (``hk_rl_env.action.spec``), bit ``NOOP_INDEX`` (8) is
+    a mask: when set, all eight button keys are released and ignored by the environment.
+    Scoring them as independent Bernoullis injects random gradient noise and entropy
+    pressure into buttons that were never executed.
+
+    This distribution applies the exact chain rule on the same nine actor logits:
+
+    * ``a_noop ~ Bernoulli(sigmoid(z_noop))``
+    * if ``a_noop == 1``, the other buttons are masked to ``0`` and contribute ``0`` to
+      ``log_prob``;
+    * if ``a_noop == 0``, each button ``i != noop`` is sampled independently from
+      ``Bernoulli(sigmoid(z_i))``;
+    * exact Shannon entropy is ``H(noop) + (1 - P(noop=1)) * sum_{i != noop} H(button_i)``.
+    """
+
+    arg_constraints: dict[str, Any] = {}
+    has_rsample = False
+
+    def __init__(
+        self,
+        logits: torch.Tensor,
+        *,
+        noop_index: int = NOOP_INDEX,
+        validate_args: bool | None = None,
+    ) -> None:
+        self.logits = logits
+        self.noop_index = int(noop_index)
+        num_actions = int(logits.shape[-1])
+        self._button_indices = tuple(i for i in range(num_actions) if i != self.noop_index)
+        self._noop_dist = torch.distributions.Bernoulli(
+            logits=logits[..., self.noop_index], validate_args=validate_args
+        )
+        self._button_dist = torch.distributions.Bernoulli(
+            logits=logits[..., self._button_indices], validate_args=validate_args
+        )
+        super().__init__(
+            batch_shape=logits.shape[:-1],
+            event_shape=torch.Size([num_actions]),
+            validate_args=validate_args,
+        )
+
+    def sample(self, sample_shape: torch.Size = torch.Size()) -> torch.Tensor:
+        noop = self._noop_dist.sample(sample_shape)
+        buttons = self._button_dist.sample(sample_shape)
+        active = (1.0 - noop).unsqueeze(-1)
+        masked_buttons = buttons * active
+        out = torch.zeros(
+            (*noop.shape, self.event_shape[0]),
+            dtype=masked_buttons.dtype,
+            device=masked_buttons.device,
+        )
+        out[..., self._button_indices] = masked_buttons
+        out[..., self.noop_index] = noop
+        return out
+
+    def log_prob(self, value: torch.Tensor) -> torch.Tensor:
+        noop_bit = value[..., self.noop_index]
+        button_bits = value[..., self._button_indices]
+        lp_noop = self._noop_dist.log_prob(noop_bit)
+        lp_buttons = self._button_dist.log_prob(button_bits).sum(dim=-1)
+        return lp_noop + (1.0 - noop_bit) * lp_buttons
+
+    def entropy(self) -> torch.Tensor:
+        p_active = 1.0 - self._noop_dist.probs
+        ent_noop = self._noop_dist.entropy()
+        ent_buttons = self._button_dist.entropy().sum(dim=-1)
+        return ent_noop + p_active * ent_buttons
 
 
 @dataclass(frozen=True)
@@ -68,7 +141,7 @@ class PolicyStep:
 class ActorCriticOutput:
     """A batched policy evaluation: distribution, value and the raw logits behind them."""
 
-    distribution: torch.distributions.Independent
+    distribution: torch.distributions.Distribution
     value: torch.Tensor  # [B] for one frame, [B, T] for a sequence
     logits: torch.Tensor  # [B, num_actions] or [B, T, num_actions]
 
@@ -94,13 +167,16 @@ class BernoulliPolicy:
         *,
         device: torch.device | str = "cpu",
         logit_clamp: float = 20.0,
+        mask_noop: bool = False,
     ) -> None:
         if logit_clamp <= 0:
             raise ValueError(f"logit_clamp must be > 0, got {logit_clamp}")
         self.model = model
         self.device = torch.device(device)
         self.logit_clamp = float(logit_clamp)
+        self.mask_noop = bool(mask_noop)
         self.num_actions = int(model.num_actions)
+        self._uses_noop_mask = self.mask_noop and self.num_actions > NOOP_INDEX
         #: Which version of the weights this policy currently is.  Bumped only by
         #: :meth:`publish`, between rollouts -- never during one.  The collector records it
         #: when a rollout begins and refuses to keep collecting if it changes, which is what
@@ -164,7 +240,7 @@ class BernoulliPolicy:
                 logits, value, hidden_out = self.model(tensors, hidden)
                 distribution = self.distribution(logits)
                 if deterministic:
-                    action = (logits > 0).to(torch.int64)
+                    action = self._deterministic_tensor(logits)
                 else:
                     action = distribution.sample().to(torch.int64)
                 log_prob = distribution.log_prob(action.to(torch.float32))
@@ -213,7 +289,7 @@ class BernoulliPolicy:
                 logits, value, hidden_out = self.model(tensors, hidden_in)
                 distribution = self.distribution(logits)
                 if deterministic:
-                    action = (logits > 0).to(torch.int64)
+                    action = self._deterministic_tensor(logits)
                 else:
                     action = distribution.sample().to(torch.int64)
                 log_prob = distribution.log_prob(action.to(torch.float32))
@@ -325,7 +401,7 @@ class BernoulliPolicy:
         return state.detach().to(device="cpu", dtype=torch.float32)
 
     # ------------------------------------------------------------------ scoring
-    def distribution(self, logits: torch.Tensor) -> torch.distributions.Independent:
+    def distribution(self, logits: torch.Tensor) -> torch.distributions.Distribution:
         """The action distribution for ``[B, num_actions]`` or ``[B, T, num_actions]`` logits."""
         if logits.ndim not in (2, 3) or logits.shape[-1] != self.num_actions:
             raise ValueError(
@@ -333,9 +409,21 @@ class BernoulliPolicy:
                 f"[B, T, {self.num_actions}], got {tuple(logits.shape)}"
             )
         clamped = torch.clamp(logits, -self.logit_clamp, self.logit_clamp)
+        if self._uses_noop_mask:
+            return NoopMaskedBernoulli(clamped, noop_index=NOOP_INDEX)
         return torch.distributions.Independent(
             torch.distributions.Bernoulli(logits=clamped), 1
         )
+
+    def _deterministic_tensor(self, logits: torch.Tensor) -> torch.Tensor:
+        clamped = torch.clamp(logits, -self.logit_clamp, self.logit_clamp)
+        action = (clamped > 0).to(torch.int64)
+        if self._uses_noop_mask:
+            active = (action[..., NOOP_INDEX] == 0).to(torch.int64).unsqueeze(-1)
+            noop_col = action[..., NOOP_INDEX : NOOP_INDEX + 1]
+            action = action * active
+            action[..., NOOP_INDEX : NOOP_INDEX + 1] = noop_col
+        return action
 
     def evaluate(
         self,
@@ -392,8 +480,7 @@ class BernoulliPolicy:
                 logits, _value, _hidden_out = self.model(observation_tensors, hidden)
         finally:
             self.set_training_mode(was_training)
-        clamped = torch.clamp(logits, -self.logit_clamp, self.logit_clamp)
-        return (clamped > 0).to(torch.int64).cpu().numpy()
+        return self._deterministic_tensor(logits).cpu().numpy()
 
     def __call__(self, observation: Mapping[str, Any]) -> PolicyStep:  # pragma: no cover - sugar
         return self.act(observation)

@@ -136,9 +136,21 @@ class PPOConfig:
     #: cannot produce a division by zero.
     advantage_epsilon: float = 1.0e-8
     #: Bootstrap the critic from the next observation of a genuinely *truncated* transition
-    #: (step limit, state timeout, replay exhaustion).  Genuine terminals and the forced
-    #: sampling boundary never bootstrap, whatever this is set to.
+    #: (step limit, state timeout, replay exhaustion).  Genuine terminals never bootstrap,
+    #: whatever this is set to.
     bootstrap_on_truncation: bool = True
+    #: Also bootstrap the critic from ``V(next_obs)`` on a rollout-boundary row (the last
+    #: non-terminal row of an environment when the rollout target is reached mid-episode).
+    #: Off by default to preserve the legacy forced-reset contract; enable alongside
+    #: ``sampling.preserve_episodes_across_rollouts`` so long multi-phase fights are not
+    #: treated as zero-value deaths at every rollout boundary.
+    bootstrap_on_boundary: bool = False
+    #: Treat the ``noop`` slot (bit 8) as a conditional gate on the other eight buttons in
+    #: the policy's log-probability and entropy.  When ``noop == 1``, the environment
+    #: ignores the other eight bits; masking them stops PPO from injecting gradient noise
+    #: and entropy pressure into unexecuted buttons.  Off by default for compatibility with
+    #: independent-Bernoulli tests.
+    mask_noop_distribution: bool = False
     #: Symmetric clamp applied to the actor logits before the Bernoulli distribution, so a
     #: saturated logit cannot turn a log-probability into ``inf``.
     logit_clamp: float = 20.0
@@ -172,6 +184,10 @@ class PPOConfig:
             raise TrainingConfigError("ppo.advantage_epsilon must be > 0")
         if self.logit_clamp <= 0:
             raise TrainingConfigError("ppo.logit_clamp must be > 0")
+        if not isinstance(self.bootstrap_on_boundary, bool):
+            raise TrainingConfigError("ppo.bootstrap_on_boundary must be a bool")
+        if not isinstance(self.mask_noop_distribution, bool):
+            raise TrainingConfigError("ppo.mask_noop_distribution must be a bool")
 
 
 @dataclass(frozen=True)
@@ -226,6 +242,12 @@ class SamplingConfig:
     tick_hz: float | None = None
     #: A worker's request budget.  A timeout is cancellation, not a policy failure.
     inference_timeout_s: float = 10.0
+    #: Keep unfinished episodes alive across rollout boundaries instead of forcing a fight
+    #: reset after every rollout.  When True, each instance left mid-fight carries its
+    #: episode accumulators and recurrent hidden state into the next rollout; pair with
+    #: ``ppo.bootstrap_on_boundary: true`` for unbiased GAE at the rollout cut.  Off by
+    #: default to keep existing forced-reset semantics unchanged.
+    preserve_episodes_across_rollouts: bool = False
 
     def validate(self) -> None:
         if self.target_transitions < 1:
@@ -255,6 +277,10 @@ class SamplingConfig:
             raise TrainingConfigError("sampling.inference_timeout_s must be > 0")
         if not isinstance(self.tick_mode, bool):
             raise TrainingConfigError("sampling.tick_mode must be a bool")
+        if not isinstance(self.preserve_episodes_across_rollouts, bool):
+            raise TrainingConfigError(
+                "sampling.preserve_episodes_across_rollouts must be a bool"
+            )
         if self.tick_hz is not None:
             if isinstance(self.tick_hz, bool) or not isinstance(self.tick_hz, (int, float)):
                 raise TrainingConfigError("sampling.tick_hz must be a number or null")

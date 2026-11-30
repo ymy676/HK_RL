@@ -357,7 +357,10 @@ class ContinuousEvalRunner:
         self._eval_model.to(eval_device)
         self._eval_model.eval()
         self._eval_policy = BernoulliPolicy(
-            self._eval_model, device=eval_device, logit_clamp=policy.logit_clamp
+            self._eval_model,
+            device=eval_device,
+            logit_clamp=policy.logit_clamp,
+            mask_noop=getattr(policy, "mask_noop", False),
         )
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []

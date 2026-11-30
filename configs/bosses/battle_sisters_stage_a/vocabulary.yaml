@@ -1,0 +1,77 @@
+# GENERATED FILE -- the region between the markers below is written by
+#   python scripts/extract_vocabularies.py <capture> --boss <boss> --write
+# Re-run it after any new capture; nothing here is hand-maintained.
+#
+# Everything OUTSIDE the markers is yours and survives a re-run, so record judgement
+# calls there.  The marked lists are the control states of this boss's `bosses[]`
+# entries; the singular `boss` block's `fsm` can instead be a threat action label
+# (`Laser`), which is not encoded by the model and does not belong in boss_fsm_vocab.
+#
+# This folder is named after the PRODUCER's boss name (`bosses[].name` in a capture,
+# e.g. absolute_radiance), or by an explicit --name for a fight whose entities the
+# producer names separately (the Godhome Mantis Lords).  The Unity scene name for
+# reset.boss_scene (e.g. GG_Radiance) is a different namespace and lives in
+# config.yaml; `python scripts/list_bosses.py` prints the valid scene names.
+
+observation:
+  # --- generated: scripts/extract_vocabularies.py --write ---
+  # source: C:\Users\Matt2\AppData\LocalLow\Team Cherry\Hollow Knight\rl_state.jsonl
+  # 15312 lines, 15312 parsed, 0 malformed; 10939 frames matched (boss group ['mantis_lord', 'mantis_lord_s1', 'mantis_lord_s2', 'mantis_lord_s3'])
+  # FSM union over ['mantis_lord', 'mantis_lord_s1', 'mantis_lord_s2', 'mantis_lord_s3']: the producer labels the entities of
+  # one fight separately and orders them by HP, so any of them can be the model's primary.
+  # hazards and terrain are scoped by frame -- the schema carries no
+  # entity-to-boss link, so nothing here is attributed to this boss.
+  boss_fsm_vocab:
+    - "Sub Idle"
+    - "Dstab Land"
+    - "Dstab Arrive"
+    - "Dash Hit Off"
+    - "Dash Antic"
+    - "After Throw Pause"
+    - "Throw CD"
+    - "Dash Arrive"
+    - "Dash Attack"
+    - "Leave Pause"
+    - "Dstab Leave"
+    - "Dstab Attack"
+    - "Idle"
+    - "Dash Leave"
+    - "Arrive 2"
+    - "Throw Antic 2"
+    - "Throw 2"
+    - "Arrive"
+    - "Wall Leave 1"
+    - "Throw Antic"
+    - "Wall Leave 2"
+    - "Throw"
+    - "Start Pause"
+    - "Dash Recover"
+    - "Pause"
+  threat_type_vocab:
+    - "spike"
+    - "dash_hit"
+    - "shot_mantis_lordclone"
+    - "mantis_lord_s2"
+    - "mantis_lord_s1"
+    - "mantis_lord_s3"
+    - "mantis_lord"
+  terrain_type_vocab: ["chunk_0_0", "chunk_0_1", "bounds_cage", "cage_side", "cage_side_1"]
+  # --- end generated ---
+  #
+  # NOTES (2026-11-26 capture, 15,312 frames, one session in Godhome):
+  #
+  #   * This is a fight whose producer entities carry four names, not one:
+  #     `mantis_lord` in the first phase, then `mantis_lord_s1/s2/s3` in the second.
+  #     The model's singular `boss` row is the producer's primary (ordered by HP), so any
+  #     of the four can be it; boss_fsm_vocab above is their union (25 states).  The
+  #     model launched with use_boss_set_encoder reads all live rows, and each row's FSM
+  #     must still light exactly one slot in this list.
+  #   * A separate `boss` entity with a zero box and `fsm: null` appears for ~91 frames
+  #     between phases.  It is a scene placeholder, not a boss: CanonicalState.live_bosses
+  #     filters it, which is why there is no "missing FSM" warning here and no origin
+  #     entry in the observation.
+  #   * `threat_type_vocab` covers the three sister bodies, the phase-one lord, `spike`,
+  #     `dash_hit` and `shot_mantis_lordclone`.  The producer has no entity-to-boss link,
+  #     so these are everything seen in the fight's frames.
+  #   * terrain is dropped by this boss's training.model (use_terrain_encoder: false);
+  #     the list is kept so a later run can turn it back on without re-extracting.
